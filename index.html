@@ -115,7 +115,10 @@
       };
 
       const getSkillStatus = (score, course, isEvaluating = false) => {
-        if ((score === '' || score === null || score === undefined) && !isEvaluating) return '';
+        if (score === '' || score === null || score === undefined) {
+           if (isEvaluating) return 'BỎ_THI'; // Đã kết thúc khóa nhưng không nhập điểm -> Bỏ thi
+           return ''; // Chưa kết thúc khóa thì để trống
+        }
         
         const num = Number(score) || 0; 
         const normalizedCourse = String(course || '').trim().toLowerCase();
@@ -127,7 +130,7 @@
         if (ratio >= 80) return 'GIỎI';
         if (ratio >= 70) return 'KHÁ';
         if (ratio >= 50) return 'TRUNG_BÌNH';
-        return 'CHƯA_ĐẠT';
+        return 'CHƯA_ĐẠT'; // Có thi nhưng dưới 50%
       };
 
       const getFinalGrade = (attStatus, skillStatus) => {
@@ -1398,6 +1401,7 @@
                                 {tmpSkStatus === 'KHÁ' && <span className="bg-emerald-100 border border-emerald-200 text-emerald-700 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm">Khá</span>}
                                 {tmpSkStatus === 'TRUNG_BÌNH' && <span className="bg-amber-100 border border-amber-200 text-amber-700 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm">Trung bình</span>}
                                 {tmpSkStatus === 'CHƯA_ĐẠT' && <span className="bg-rose-100 border border-rose-200 text-rose-700 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm">Chưa đạt</span>}
+                                {tmpSkStatus === 'BỎ_THI' && <span className="bg-slate-200 border border-slate-300 text-slate-700 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm">Bỏ thi</span>}
                               </td>
                               <td className="py-4 px-5 text-center">
                                 <button onClick={() => handleSaveEvalClick(s)} className="px-5 py-2 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white rounded-xl text-xs font-bold transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 whitespace-nowrap">
@@ -1532,7 +1536,8 @@
                       { label: '- Giỏi (80-89%)', val: 'GIỎI', color: 'text-blue-600' },
                       { label: '- Khá (70-79%)', val: 'KHÁ', color: 'text-emerald-600' },
                       { label: '- Trung bình (50-69%)', val: 'TRUNG_BÌNH', color: 'text-amber-600' },
-                      { label: '- Chưa đạt (<50%)', val: 'CHƯA_ĐẠT', color: 'text-rose-600' }
+                      { label: '- Chưa đạt (Thi trượt <50%)', val: 'CHƯA_ĐẠT', color: 'text-rose-600' },
+                      { label: '- Bỏ thi (Không có điểm)', val: 'BỎ_THI', color: 'text-slate-500' }
                     ].map((row, idx) => (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
                         <td className="border-r border-slate-100 py-2 print:py-1 print:border-slate-400"></td>
@@ -1552,7 +1557,8 @@
                       { id: 'b', label: 'Hoàn thành Giỏi', val: 'GIỎI', color: 'text-blue-600' },
                       { id: 'c', label: 'Hoàn thành Khá', val: 'KHÁ', color: 'text-emerald-600' },
                       { id: 'd', label: 'Hoàn thành Trung bình', val: 'TRUNG_BÌNH', color: 'text-amber-600' },
-                      { id: 'e', label: 'Chưa đạt', val: 'CHƯA_ĐẠT', color: 'text-rose-600' }
+                      { id: 'e', label: 'Chưa đạt (Thi trượt)', val: 'CHƯA_ĐẠT', color: 'text-rose-600' },
+                      { id: 'f', label: 'Bỏ thi', val: 'BỎ_THI', color: 'text-slate-500' }
                     ].map((row, idx) => (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
                         <td className="border-r border-slate-100 py-2.5 font-extrabold text-slate-500 print:py-1 print:border-slate-400">{row.id}</td>
