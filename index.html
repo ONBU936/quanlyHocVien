@@ -550,6 +550,8 @@
         const file = e.target.files[0];
         if (!file) return;
 
+        setIsImporting(true);
+
         const reader = new FileReader();
         reader.onload = (evt) => {
           try {
@@ -557,35 +559,93 @@
             const wb = XLSX.read(data, { type: 'array', cellDates: true });
             const wsname = wb.SheetNames[0];
             const ws = wb.Sheets[wsname];
-            const excelData = XLSX.utils.sheet_to_json(ws, { defval: "" }); 
+            
+            // Đọc dạng mảng 2 chiều để xử lý các file lộn xộn
+            const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+            
+            let parsedStudents = [];
+            let colMap = { name: -1, class: -1, dob: -1, gender: -1, course: -1, branch: -1, enroll: -1, total: -1, attended: -1, score: -1 };
+            
+            for (let i = 0; i < rawRows.length; i++) {
+                const row = rawRows[i];
+                if (!row || !Array.isArray(row) || row.length === 0) continue;
 
-            const parsedStudents = excelData.map(row => {
-              const getVal = (keys) => {
-                for (let k of keys) {
-                  const foundKey = Object.keys(row).find(key => key.toLowerCase().trim() === k.toLowerCase());
-                  if (foundKey) return row[foundKey];
+                // 1. Dò tìm dòng chứa tiêu đề
+                const rowStr = row.map(c => String(c || '').toLowerCase().trim()).join(' | ');
+                if (rowStr.includes('student name') || rowStr.includes('họ và tên') || rowStr.includes('họ tên') || rowStr.includes('fullname')) {
+                    row.forEach((cell, index) => {
+                        if (!cell) return;
+                        const val = String(cell).toLowerCase().trim();
+                        if (['họ và tên', 'họ tên', 'tên', 'fullname', 'ho ten', 'student name'].includes(val)) colMap.name = index;
+                        if (['ngày sinh', 'dob', 'ngay sinh', 'birthdate'].includes(val)) colMap.dob = index;
+                        if (['giới tính', 'phái', 'gender', 'gioi tinh'].includes(val)) colMap.gender = index;
+                        if (['khóa học', 'khóa', 'course', 'khoa hoc'].includes(val)) colMap.course = index;
+                        if (['tên lớp', 'lớp', 'class', 'ten lop', 'class name'].includes(val)) colMap.class = index;
+                        if (['chi nhánh', 'cơ sở', 'branch', 'chi nhanh'].includes(val)) colMap.branch = index;
+                        if (['ngày khai giảng', 'ngày nhập học', 'enrollmentdate', 'ngay khai giang'].includes(val)) colMap.enroll = index;
+                        if (['tổng buổi', 'tong buoi', 'tổng số buổi'].includes(val)) colMap.total = index;
+                        if (['số buổi đi', 'so buoi di', 'đi học'].includes(val)) colMap.attended = index;
+                        if (['điểm thi', 'diem thi', 'kỹ năng'].includes(val)) colMap.score = index;
+                    });
+                    continue; 
                 }
-                return '';
-              };
-              
-              let dobRaw = getVal(['ngày sinh', 'dob', 'ngay sinh']);
-              let enrolRaw = getVal(['ngày khai giảng', 'ngày nhập học', 'enrollmentdate', 'ngay khai giang']);
-              
-              return {
-                fullName: String(getVal(['họ và tên', 'họ tên', 'tên', 'fullname', 'ho ten'])).trim(),
-                dob: formatDateForInput(dobRaw) || '',
-                gender: String(getVal(['giới tính', 'phái', 'gender', 'gioi tinh'])).trim(),
-                course: String(getVal(['khóa học', 'khóa', 'course', 'khoa hoc'])).trim(),
-                tenLop: String(getVal(['tên lớp', 'lớp', 'class', 'ten lop'])).trim(),
-                branch: String(getVal(['chi nhánh', 'cơ sở', 'branch', 'chi nhanh'])).trim() || 'Offline',
-                enrollmentDate: formatDateForInput(enrolRaw) || new Date().toISOString().slice(0, 10),
-                totalSessions: getVal(['tổng buổi', 'tong buoi', 'tổng số buổi']) || '',
-                attendedSessions: getVal(['số buổi đi', 'so buoi di', 'đi học']) || '',
-                skillScore: getVal(['điểm thi', 'diem thi', 'kỹ năng']) || '',
-              };
-            }).filter(s => s.fullName && s.fullName !== 'undefined'); 
+
+                // 2. Trích xuất dữ liệu học viên
+                if (colMap.name !== -1) {
+                    const rawName = row[colMap.name];
+                    if (rawName && typeof rawName === 'string' && String(rawName).trim() !== '') {
+                        const nameLower = String(rawName).trim().toLowerCase();
+                        // Bỏ qua các dòng tổng kết hoặc dòng tiêu đề bị trùng lặp
+                        if (nameLower.includes('total sessions') || nameLower.includes('class name') || nameLower === 'student name' || nameLower.includes('no.')) {
+                            continue;
+                        }
+
+                        // Xử lý Giới tính tự động (Dịch từ Tiếng Anh sang Tiếng Việt)
+                        let rawGender = colMap.gender !== -1 ? String(row[colMap.gender] || '').trim() : '';
+                        let gender = rawGender;
+                        if (rawGender.toLowerCase() === 'male' || rawGender.toLowerCase() === 'm') gender = 'Nam';
+                        if (rawGender.toLowerCase() === 'female' || rawGender.toLowerCase() === 'f') gender = 'Nữ';
+
+                        // Xử lý Tên lớp (Tự động cắt bỏ lịch học lộn xộn phía sau)
+                        let rawClass = colMap.class !== -1 ? String(row[colMap.class] || '').trim() : '';
+                        let cleanClass = rawClass;
+                        const scheduleMatch = cleanClass.match(/ T[2-7]| CN| \d{1,2}:\d{2}/i);
+                        if (scheduleMatch && scheduleMatch.index) {
+                            cleanClass = cleanClass.substring(0, scheduleMatch.index).trim();
+                        }
+
+                        // AI đoán Khóa học dựa trên mã lớp (Phục vụ cho các file không có cột Khóa học)
+                        let course = colMap.course !== -1 ? String(row[colMap.course] || '').trim() : '';
+                        if (!course && cleanClass) {
+                            const clsLower = cleanClass.toLowerCase();
+                            if (clsLower.includes('sc')) course = 'Tiếng Trung sơ cấp';
+                            else if (clsLower.includes('tc')) course = 'Tiếng Trung trung cấp';
+                            else if (clsLower.includes('cc')) course = 'Tiếng Trung cao cấp';
+                            else if (clsLower.includes('gt')) course = 'Tiếng Trung giao tiếp';
+                            else if (clsLower.includes('teo') || clsLower.includes('tn')) course = 'Tiếng Trung thiếu nhi';
+                        }
+
+                        let dobRaw = colMap.dob !== -1 ? row[colMap.dob] : '';
+                        let enrolRaw = colMap.enroll !== -1 ? row[colMap.enroll] : '';
+
+                        parsedStudents.push({
+                            fullName: String(rawName).trim(),
+                            dob: formatDateForInput(dobRaw) || '',
+                            gender: gender,
+                            course: course,
+                            tenLop: cleanClass,
+                            branch: colMap.branch !== -1 ? String(row[colMap.branch] || '').trim() : 'Offline',
+                            enrollmentDate: formatDateForInput(enrolRaw) || new Date().toISOString().slice(0, 10),
+                            totalSessions: colMap.total !== -1 ? (row[colMap.total] || '') : '',
+                            attendedSessions: colMap.attended !== -1 ? (row[colMap.attended] || '') : '',
+                            skillScore: colMap.score !== -1 ? (row[colMap.score] || '') : '',
+                        });
+                    }
+                }
+            }
 
             if (parsedStudents.length === 0) {
+              setIsImporting(false);
               showNotif('Không tìm thấy dữ liệu hoặc cấu trúc file không hợp lệ!', 'error');
               return;
             }
@@ -599,6 +659,8 @@
           } catch (error) {
             console.error(error);
             showNotif('Lỗi đọc file. Vui lòng đảm bảo file là Excel (.xlsx, .xls) hoặc .csv!', 'error');
+          } finally {
+            setIsImporting(false);
           }
         };
         reader.readAsArrayBuffer(file);
@@ -839,6 +901,33 @@
         return result;
       }, [filteredStudents]);
 
+      // --- LOGIC PHÂN TÍCH HỌC VIÊN ĐA KHÓA ---
+      const loyalStudents = useMemo(() => {
+        const map = {};
+        filteredStudents.forEach(s => {
+          // Khóa gộp (Composite Key) để tránh nhầm những người trùng tên nhưng khác ngày sinh
+          const cleanName = String(s.fullName || '').trim().toLowerCase();
+          const cleanDob = formatDateForInput(s.dob);
+          const key = `${cleanName}_${cleanDob}`;
+          
+          if (!map[key]) {
+            map[key] = {
+              fullName: s.fullName,
+              dob: s.dob,
+              phone: s.phone || '', // Dự phòng nếu sau này có cột SĐT
+              records: []
+            };
+          }
+          map[key].records.push(s);
+        });
+        
+        // Chỉ lấy những người có số lượng bản ghi > 1 và sắp xếp giảm dần theo số khóa học
+        return Object.values(map)
+          .filter(group => group.records.length > 1)
+          .sort((a, b) => b.records.length - a.records.length);
+      }, [filteredStudents]);
+      // -----------------------------------------
+
       const getCourseStats = (courseName) => {
         const targetCourseLower = String(courseName).toLowerCase();
         const inCourse = filteredStudents.filter(s => String(s.course || '').trim().toLowerCase() === targetCourseLower);
@@ -1070,18 +1159,21 @@
 
           {/* NAVIGATION TABS & FILTERS */}
           <div className="max-w-7xl mx-auto px-6 my-8 flex flex-col xl:flex-row xl:items-center justify-between gap-6 print:hidden">
-            <div className="flex bg-slate-200/60 p-1.5 rounded-2xl w-full md:w-auto overflow-x-auto shadow-inner">
-              <button onClick={() => setActiveTab('manage')} className={`whitespace-nowrap px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'manage' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
-                1. Quản lý Học Viên <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${activeTab === 'manage' ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-200 text-slate-500'}`}>{filteredStudents.length}</span>
+            <div className="flex bg-slate-200/60 p-1.5 rounded-2xl w-full md:w-auto overflow-x-auto shadow-inner custom-scrollbar">
+              <button onClick={() => setActiveTab('manage')} className={`whitespace-nowrap px-4 sm:px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'manage' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
+                1. Quản lý Học Viên <span className={`ml-2 px-2 py-0.5 rounded-full text-xs hidden sm:inline-block ${activeTab === 'manage' ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-200 text-slate-500'}`}>{filteredStudents.length}</span>
               </button>
-              <button onClick={() => setActiveTab('evaluate')} className={`whitespace-nowrap px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'evaluate' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
+              <button onClick={() => setActiveTab('evaluate')} className={`whitespace-nowrap px-4 sm:px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'evaluate' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
                 2. Cổng Đánh Giá
               </button>
-              <button onClick={() => setActiveTab('report')} className={`whitespace-nowrap px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'report' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
+              <button onClick={() => setActiveTab('report')} className={`whitespace-nowrap px-4 sm:px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'report' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
                 3. Báo Cáo Sở GD&ĐT
               </button>
-              <button onClick={() => setActiveTab('verify')} className={`whitespace-nowrap px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'verify' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
-                4. Kiểm Tra Lớp Học
+              <button onClick={() => setActiveTab('verify')} className={`whitespace-nowrap px-4 sm:px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'verify' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
+                4. Kiểm Tra Lớp
+              </button>
+              <button onClick={() => setActiveTab('loyal')} className={`whitespace-nowrap px-4 sm:px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 ${activeTab === 'loyal' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/80'}`}>
+                5. Học Viên Gắn Bó
               </button>
             </div>
 
@@ -1643,6 +1735,75 @@
                           );
                       })}
                   </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: HỌC VIÊN ĐA KHÓA (GẮN BÓ) */}
+          {activeTab === 'loyal' && (
+            <div className="max-w-7xl mx-auto px-6 space-y-6 animate-fade-in print:hidden">
+              <div className="bg-white p-8 rounded-3xl border border-slate-200/60 shadow-sm relative overflow-hidden">
+                <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-fuchsia-500 to-pink-500"></div>
+                <h2 className="text-xl font-extrabold text-slate-800 mb-2 flex items-center gap-3">
+                  <span className="text-2xl">🏆</span> Thống Kê Học Viên Tái Đăng Ký
+                </h2>
+                <p className="text-sm text-slate-500 font-medium mb-8">
+                  Danh sách những học viên đã đăng ký từ <strong className="text-fuchsia-600">2 khóa học trở lên</strong> (Hệ thống tự động nhóm dựa trên việc trùng lặp Họ Tên và Ngày sinh).
+                </p>
+
+                {loyalStudents.length === 0 ? (
+                  <div className="text-center py-16 bg-slate-50 rounded-2xl border border-slate-200 border-dashed">
+                    <span className="text-4xl mb-4 block">🌱</span>
+                    <h3 className="text-lg font-bold text-slate-600">Chưa có dữ liệu</h3>
+                    <p className="text-slate-400 text-sm mt-1">Hiện tại chưa tìm thấy học viên nào đăng ký nhiều hơn 1 khóa học trong kỳ lọc này.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    <div className="bg-fuchsia-50 text-fuchsia-800 px-5 py-3 rounded-xl border border-fuchsia-100 font-bold text-sm flex items-center gap-3 inline-flex">
+                      <span>Tổng cộng phát hiện:</span>
+                      <span className="bg-white px-3 py-1 rounded-lg shadow-sm text-fuchsia-600 text-lg">{loyalStudents.length} học viên</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {loyalStudents.map((group, idx) => (
+                        <div key={idx} className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col">
+                          <div className="bg-slate-50 px-5 py-4 border-b border-slate-100 flex justify-between items-start">
+                            <div>
+                              <h3 className="font-extrabold text-slate-800 text-lg">{group.fullName}</h3>
+                              <p className="text-xs font-bold text-slate-400 mt-1">Ngày sinh: {formatDateForVN(group.dob)}</p>
+                            </div>
+                            <div className="bg-gradient-to-br from-fuchsia-500 to-pink-500 text-white font-black text-xl w-10 h-10 flex items-center justify-center rounded-xl shadow-sm shrink-0">
+                              {group.records.length}
+                            </div>
+                          </div>
+                          
+                          <div className="p-5 flex-grow">
+                            <h4 className="text-[10px] uppercase font-bold text-slate-400 mb-3 tracking-wider">Lịch sử đăng ký khóa học:</h4>
+                            <div className="space-y-4">
+                              {/* Sắp xếp bản ghi theo ngày khai giảng (mới nhất lên đầu) */}
+                              {group.records
+                                .sort((a, b) => new Date(b.enrollmentDate) - new Date(a.enrollmentDate))
+                                .map(record => (
+                                <div key={record.id} className="relative pl-4 border-l-2 border-slate-200 pb-1 last:pb-0">
+                                  <div className="absolute w-2 h-2 bg-fuchsia-400 rounded-full -left-[5px] top-1.5 border-2 border-white"></div>
+                                  <p className="font-bold text-slate-700 text-sm">{record.course}</p>
+                                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                                    <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium border border-slate-200">
+                                      Lớp: {record.tenLop || 'Chưa xếp'}
+                                    </span>
+                                    <span className="text-xs font-medium text-slate-400">
+                                      KG: {formatDateForVN(record.enrollmentDate)}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
