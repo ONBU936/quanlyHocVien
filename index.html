@@ -220,9 +220,15 @@
                 }
 
                 const course = cleanS.course || cleanS['khóa học'] || '';
-                const tSessions = cleanS.totalsessions || '';
-                const aSessions = cleanS.attendedsessions || '';
-                const sScore = cleanS.skillscore || '';
+                const getCleanVal = (obj, keys) => {
+                  for (let k of keys) {
+                    if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') return obj[k];
+                  }
+                  return '';
+                };
+                const tSessions = getCleanVal(cleanS, ['totalsessions', 'tổng buổi', 'tổng số buổi']);
+                const aSessions = getCleanVal(cleanS, ['attendedsessions', 'số buổi đi', 'đi học']);
+                const sScore = getCleanVal(cleanS, ['skillscore', 'điểm thi']);
 
                 const isEvaluating = tSessions !== '' || aSessions !== '' || sScore !== '';
                 const attStatus = getAttendanceStatus(Number(tSessions), Number(aSessions));
@@ -565,17 +571,32 @@
             
             let parsedStudents = [];
             let colMap = { name: -1, class: -1, dob: -1, gender: -1, course: -1, branch: -1, enroll: -1, total: -1, attended: -1, score: -1 };
+            let currentGroupTotalSessions = ''; // Lưu tổng số buổi từ dòng tiêu đề nhóm (VD: Total Sessions Registered = 22)
             
             for (let i = 0; i < rawRows.length; i++) {
                 const row = rawRows[i];
                 if (!row || !Array.isArray(row) || row.length === 0) continue;
 
+                // 0. Kiểm tra các dòng thông tin nhóm (Class Name / Total Sessions Registered)
+                const normalizedCells = row.map(c => String(c || '').replace(/\s+/g, ' ').trim());
+                const rowTextFull = normalizedCells.join(' | ');
+                const rowStr = rowTextFull.toLowerCase();
+
+                if (rowStr.includes('class name =')) {
+                    currentGroupTotalSessions = ''; // Reset khi sang nhóm lớp mới
+                }
+                const totalSessMatch = rowTextFull.match(/(?:total\s*sessions(?:\s*registered)?|tổng\s*(?:số\s*)?buổi)\s*[:=]\s*(\d+)/i);
+                if (totalSessMatch && totalSessMatch[1]) {
+                    currentGroupTotalSessions = totalSessMatch[1];
+                    continue;
+                }
+
                 // 1. Dò tìm dòng chứa tiêu đề
-                const rowStr = row.map(c => String(c || '').toLowerCase().trim()).join(' | ');
                 if (rowStr.includes('student name') || rowStr.includes('họ và tên') || rowStr.includes('họ tên') || rowStr.includes('fullname')) {
+                    colMap = { name: -1, class: -1, dob: -1, gender: -1, course: -1, branch: -1, enroll: -1, total: -1, attended: -1, score: -1 };
                     row.forEach((cell, index) => {
                         if (!cell) return;
-                        const val = String(cell).toLowerCase().trim();
+                        const val = String(cell).replace(/\s+/g, ' ').toLowerCase().trim();
                         if (['họ và tên', 'họ tên', 'tên', 'fullname', 'ho ten', 'student name'].includes(val)) colMap.name = index;
                         if (['ngày sinh', 'dob', 'ngay sinh', 'birthdate'].includes(val)) colMap.dob = index;
                         if (['giới tính', 'phái', 'gender', 'gioi tinh'].includes(val)) colMap.gender = index;
@@ -583,9 +604,9 @@
                         if (['tên lớp', 'lớp', 'class', 'ten lop', 'class name'].includes(val)) colMap.class = index;
                         if (['chi nhánh', 'cơ sở', 'branch', 'chi nhanh'].includes(val)) colMap.branch = index;
                         if (['ngày khai giảng', 'ngày nhập học', 'enrollmentdate', 'ngay khai giang'].includes(val)) colMap.enroll = index;
-                        if (['tổng buổi', 'tong buoi', 'tổng số buổi'].includes(val)) colMap.total = index;
-                        if (['số buổi đi', 'so buoi di', 'đi học'].includes(val)) colMap.attended = index;
-                        if (['điểm thi', 'diem thi', 'kỹ năng'].includes(val)) colMap.score = index;
+                        if (['tổng buổi', 'tong buoi', 'tổng số buổi', 'tong so buoi', 'tổng buổi học', 'total sessions', 'totalsessions'].includes(val) || val.includes('tổng buổi') || val.includes('tổng số buổi') || val.includes('total session')) colMap.total = index;
+                        if (['số buổi đi', 'so buoi di', 'đi học', 'di hoc', 'số buổi học', 'attended sessions', 'attendedsessions'].includes(val) || val.includes('buổi đi') || val.includes('attended')) colMap.attended = index;
+                        if (['điểm thi', 'diem thi', 'kỹ năng', 'skill score', 'skillscore'].includes(val) || val.includes('điểm thi') || val.includes('skill score')) colMap.score = index;
                     });
                     continue; 
                 }
@@ -628,6 +649,18 @@
                         let dobRaw = colMap.dob !== -1 ? row[colMap.dob] : '';
                         let enrolRaw = colMap.enroll !== -1 ? row[colMap.enroll] : '';
 
+                        // Chuẩn hóa giá trị số cho Tổng buổi, Số buổi đi, Điểm thi (giữ nguyên giá trị 0)
+                        const extractNum = (val) => {
+                            if (val === undefined || val === null || String(val).trim() === '') return '';
+                            const m = String(val).match(/\d+(\.\d+)?/);
+                            return m ? m[0] : '';
+                        };
+
+                        const totalFromCol = colMap.total !== -1 ? extractNum(row[colMap.total]) : '';
+                        const finalTotalSessions = totalFromCol !== '' ? totalFromCol : currentGroupTotalSessions;
+                        const finalAttendedSessions = colMap.attended !== -1 ? extractNum(row[colMap.attended]) : '';
+                        const finalSkillScore = colMap.score !== -1 ? extractNum(row[colMap.score]) : '';
+
                         parsedStudents.push({
                             fullName: String(rawName).trim(),
                             dob: formatDateForInput(dobRaw) || '',
@@ -636,9 +669,9 @@
                             tenLop: cleanClass,
                             branch: colMap.branch !== -1 ? String(row[colMap.branch] || '').trim() : 'Offline',
                             enrollmentDate: formatDateForInput(enrolRaw) || new Date().toISOString().slice(0, 10),
-                            totalSessions: colMap.total !== -1 ? (row[colMap.total] || '') : '',
-                            attendedSessions: colMap.attended !== -1 ? (row[colMap.attended] || '') : '',
-                            skillScore: colMap.score !== -1 ? (row[colMap.score] || '') : '',
+                            totalSessions: finalTotalSessions,
+                            attendedSessions: finalAttendedSessions,
+                            skillScore: finalSkillScore,
                         });
                     }
                 }
@@ -707,9 +740,9 @@
             ...s,
             id: finalId,
             age: age,
-            totalSessions: s.totalSessions || '',
-            attendedSessions: s.attendedSessions || '',
-            skillScore: s.skillScore || '',
+            totalSessions: s.totalSessions !== undefined && s.totalSessions !== null ? s.totalSessions : '',
+            attendedSessions: s.attendedSessions !== undefined && s.attendedSessions !== null ? s.attendedSessions : '',
+            skillScore: s.skillScore !== undefined && s.skillScore !== null ? s.skillScore : '',
             attendanceStatus: attStatus,
             skillStatus: skStatus,
             finalGrade: finalG
@@ -1109,8 +1142,13 @@
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-8 max-h-40 overflow-y-auto custom-scrollbar">
                   <ul className="text-sm space-y-2">
                     {importData.slice(0, 5).map((s, idx) => (
-                      <li key={idx} className="flex gap-2">
+                      <li key={idx} className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-700">{s.fullName}</span> - <span className="text-slate-500">{s.course || 'Chưa nhập khóa'} ({s.tenLop})</span>
+                        {s.totalSessions !== '' && (
+                          <span className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-md font-bold">
+                            Tổng buổi: {s.totalSessions}
+                          </span>
+                        )}
                       </li>
                     ))}
                     {importData.length > 5 && (
