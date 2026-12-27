@@ -114,16 +114,26 @@
         return 'CHƯA_ĐẠT';
       };
 
-      const getSkillStatus = (score, course, isEvaluating = false) => {
+      // Hàm xác định thang điểm tối đa theo Khóa học và Tên lớp
+      const getMaxSkillScore = (course, tenLop = '') => {
+        const normalizedClass = String(tenLop || '').trim().toUpperCase();
+        // Các lớp SCF3 và SCO3 (VD: 3K7 SCF3.3, 3K4 SCO3.1...) áp dụng thang điểm tối đa 300
+        if (/SCF\s*3|SCO\s*3/i.test(normalizedClass)) {
+          return 300;
+        }
+        const normalizedCourse = String(course || '').trim().toLowerCase();
+        const is200Scale = normalizedCourse === 'tiếng trung sơ cấp' || normalizedCourse === 'tiếng trung thiếu nhi';
+        return is200Scale ? 200 : 300;
+      };
+
+      const getSkillStatus = (score, course, isEvaluating = false, tenLop = '') => {
         if (score === '' || score === null || score === undefined) {
            if (isEvaluating) return 'BỎ_THI'; // Đã kết thúc khóa nhưng không nhập điểm -> Bỏ thi
            return ''; // Chưa kết thúc khóa thì để trống
         }
         
         const num = Number(score) || 0; 
-        const normalizedCourse = String(course || '').trim().toLowerCase();
-        const is200Scale = normalizedCourse === 'tiếng trung sơ cấp' || normalizedCourse === 'tiếng trung thiếu nhi';
-        const maxScore = is200Scale ? 200 : 300;
+        const maxScore = getMaxSkillScore(course, tenLop);
         const ratio = (num / maxScore) * 100;
         
         if (ratio >= 90) return 'XUẤT_SẮC';
@@ -220,6 +230,7 @@
                 }
 
                 const course = cleanS.course || cleanS['khóa học'] || '';
+                const tenLop = cleanS.tenlop || cleanS['tên lớp'] || '';
                 const getCleanVal = (obj, keys) => {
                   for (let k of keys) {
                     if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') return obj[k];
@@ -232,7 +243,7 @@
 
                 const isEvaluating = tSessions !== '' || aSessions !== '' || sScore !== '';
                 const attStatus = getAttendanceStatus(Number(tSessions), Number(aSessions));
-                const skStatus = getSkillStatus(sScore, course, isEvaluating);
+                const skStatus = getSkillStatus(sScore, course, isEvaluating, tenLop);
                 let finalG = 'CHƯA_HOÀN_THÀNH';
                 if (attStatus && skStatus) {
                   finalG = getFinalGrade(attStatus, skStatus);
@@ -244,7 +255,7 @@
                   ...s,
                   id: cleanS.id || '',
                   fullName: cleanS.fullname || cleanS['họ và tên'] || '',
-                  tenLop: cleanS.tenlop || cleanS['tên lớp'] || '',
+                  tenLop: tenLop,
                   dob: cleanS.dob || cleanS['ngày sinh'] || '',
                   gender: cleanS.gender || cleanS['giới tính'] || '',
                   course: course,
@@ -318,7 +329,7 @@
 
         const isEvaluating = tSessions !== '' || aSessions !== '' || sScore !== '';
         const attStatus = getAttendanceStatus(Number(tSessions), Number(aSessions));
-        const skStatus = getSkillStatus(sScore, formData.course, isEvaluating);
+        const skStatus = getSkillStatus(sScore, formData.course, isEvaluating, formData.tenLop);
         let finalG = 'CHƯA_HOÀN_THÀNH';
         if (attStatus && skStatus) {
           finalG = getFinalGrade(attStatus, skStatus);
@@ -453,7 +464,7 @@
         const currentEval = evalData[studentActionTarget.id];
         const isEvaluating = currentEval.totalSessions !== '' || currentEval.attendedSessions !== '' || currentEval.skillScore !== '';
         const attStatus = getAttendanceStatus(Number(currentEval.totalSessions), Number(currentEval.attendedSessions));
-        const skStatus = getSkillStatus(currentEval.skillScore, studentActionTarget.course, isEvaluating);
+        const skStatus = getSkillStatus(currentEval.skillScore, studentActionTarget.course, isEvaluating, studentActionTarget.tenLop);
         const finalGrade = getFinalGrade(attStatus, skStatus);
 
         const updatedStudent = {
@@ -515,7 +526,7 @@
           
           const isEvaluating = currentEval.totalSessions !== '' || currentEval.attendedSessions !== '' || currentEval.skillScore !== '';
           const attStatus = getAttendanceStatus(Number(currentEval.totalSessions), Number(currentEval.attendedSessions));
-          const skStatus = getSkillStatus(currentEval.skillScore, student.course, isEvaluating);
+          const skStatus = getSkillStatus(currentEval.skillScore, student.course, isEvaluating, student.tenLop);
           const finalGrade = getFinalGrade(attStatus, skStatus);
 
           const updatedStudent = {
@@ -727,7 +738,7 @@
           
           const isEvaluating = s.totalSessions !== '' || s.attendedSessions !== '' || s.skillScore !== '';
           const attStatus = getAttendanceStatus(Number(s.totalSessions), Number(s.attendedSessions));
-          const skStatus = getSkillStatus(s.skillScore, s.course, isEvaluating);
+          const skStatus = getSkillStatus(s.skillScore, s.course, isEvaluating, s.tenLop);
           let finalG = 'CHƯA_HOÀN_THÀNH';
           if (attStatus && skStatus) {
             finalG = getFinalGrade(attStatus, skStatus);
@@ -1495,9 +1506,8 @@
                           const ev = evalData[s.id] || { totalSessions: '', attendedSessions: '', skillScore: '' };
                           const isEvaluating = ev.totalSessions !== '' || ev.attendedSessions !== '' || ev.skillScore !== '';
                           const tmpAttStatus = getAttendanceStatus(Number(ev.totalSessions), Number(ev.attendedSessions));
-                          const tmpSkStatus = getSkillStatus(ev.skillScore, s.course, isEvaluating);
-                          const normalizedCourse = String(s.course || '').trim().toLowerCase();
-                          const maxPlaceholder = (normalizedCourse === 'tiếng trung sơ cấp' || normalizedCourse === 'tiếng trung thiếu nhi') ? 'Max 200' : 'Max 300';
+                          const tmpSkStatus = getSkillStatus(ev.skillScore, s.course, isEvaluating, s.tenLop);
+                          const maxPlaceholder = `Max ${getMaxSkillScore(s.course, s.tenLop)}`;
                           
                           return (
                             <tr key={s.id} className="hover:bg-slate-50/80 transition-colors group">
